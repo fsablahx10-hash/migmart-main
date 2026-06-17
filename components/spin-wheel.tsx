@@ -7,6 +7,7 @@ import {
   Tooltip,
   Legend,
   type Chart,
+  type ArcElement as ArcElementType,
 } from "chart.js";
 import { Doughnut } from "react-chartjs-2";
 import { Gift } from "lucide-react";
@@ -26,8 +27,10 @@ const SEGMENTS = [
   { label: "100 pts", points: 100, color: "#3b82f6" }, // blue
 ];
 
-const SEGMENT_DEG = 360 / SEGMENTS.length;
 const SPIN_DURATION = 4000;
+
+/** Chart.js canvas angles: 0° = east, clockwise positive. Pointer sits at top = 270°. */
+const POINTER_TOP_DEG = 270;
 
 // Custom plugin: draws reward labels on each slice
 const labelPlugin = {
@@ -79,7 +82,8 @@ const chartData = {
 };
 
 const chartOptions = {
-  rotation: -90,
+  // Chart.js 3+: 0° is at top (v2 used -90 / legacy default).
+  rotation: 0,
   animation: { duration: 0 } as const,
   plugins: {
     legend: { display: false },
@@ -104,22 +108,27 @@ export function SpinWheel({
   const [spinning, setSpinning] = useState(false);
   const [rotation, setRotation] = useState(0);
   const rotationRef = useRef(0);
+  const chartRef = useRef<ChartJS<"doughnut">>(null);
 
   function handleSpinClick() {
     if (!canSpin || spinning) return;
 
-    // Pick a random segment
+    const chart = chartRef.current;
+    if (!chart) return;
+
     const targetIdx = Math.floor(Math.random() * SEGMENTS.length);
     const reward = SEGMENTS[targetIdx].points;
 
-    // Desired final CSS rotation (mod 360) that lands segment center under pointer.
-    // Segment i center is (i * SEGMENT_DEG + SEGMENT_DEG/2) degrees clockwise from top.
-    // We need that angle to equal 0 (top) after rotation, so:
-    //   targetAngle = (360 - segCenter) % 360
-    const segCenter = targetIdx * SEGMENT_DEG + SEGMENT_DEG / 2;
-    const targetAngle = (360 - segCenter) % 360;
+    // Use the arc's real mid-angle from Chart.js so CSS rotation matches the drawn wheel.
+    const arc = chart.getDatasetMeta(0).data[targetIdx] as ArcElementType;
+    const midDeg =
+      ((arc.startAngle + arc.endAngle) / 2) * (180 / Math.PI);
 
-    // How much MORE to rotate from the current wheel position
+    // After rotate(R) clockwise, a point at midDeg lands at midDeg + R on screen.
+    // Align segment center with the fixed top pointer.
+    let targetAngle = (POINTER_TOP_DEG - midDeg) % 360;
+    if (targetAngle < 0) targetAngle += 360;
+
     const currentAngle = rotationRef.current % 360;
     let delta = (targetAngle - currentAngle + 360) % 360;
     if (delta === 0) delta = 360; // always spin forward
@@ -175,6 +184,7 @@ export function SpinWheel({
           className="relative h-48 w-48"
         >
           <Doughnut
+            ref={chartRef}
             data={chartData}
             options={chartOptions}
             plugins={[labelPlugin]}

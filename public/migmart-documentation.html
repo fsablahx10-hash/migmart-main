@@ -406,6 +406,8 @@
           <li><a href="#leaderboard">Leaderboard</a></li>
           <li><a href="#admin">Admin Dashboard</a></li>
           <li><a href="#data">Data Layer</a></li>
+          <li><a href="#infra">Infrastructure &amp; Vercel Deployment</a></li>
+          <li><a href="#code">Key Code Walkthrough</a></li>
         </ol>
       </div>
 
@@ -1256,6 +1258,300 @@
               <td>Shopping cart</td>
               <td>Zustand (in-memory)</td>
               <td>Session-only, no persistence needed</td>
+            </tr>
+          </tbody>
+        </table>
+      </section>
+
+      <!-- 15. Infrastructure -->
+      <section id="infra">
+        <h2 class="section-heading">
+          <span>15</span>Infrastructure &amp; Vercel Deployment
+        </h2>
+        <p>
+          MigMart runs as a <strong>Jamstack full-stack app</strong>: the UI and
+          server logic live on <strong>Vercel</strong>, while persistent data,
+          authentication, and realtime updates live on <strong>Supabase</strong>
+          (managed Postgres + Auth). There is no separate API server — Next.js
+          server components, route handlers, and server actions call Supabase
+          directly.
+        </p>
+
+        <h3>Architecture Diagram</h3>
+        <div
+          style="
+            background: var(--bg);
+            border: 1px solid var(--border);
+            border-radius: 12px;
+            padding: 20px 24px;
+            font-size: 13px;
+            line-height: 1.8;
+            margin: 16px 0;
+          "
+        >
+          <strong>User browser</strong><br />
+          ↓ HTTPS<br />
+          <strong>Vercel Edge / Serverless</strong> (Next.js 16 App Router)<br />
+          &nbsp;&nbsp;• Server Components fetch data on each request<br />
+          &nbsp;&nbsp;• Route Handler: <code>/auth/callback</code><br />
+          &nbsp;&nbsp;• Server Actions: auth, admin password gate<br />
+          ↓ Supabase REST + Realtime (WebSocket)<br />
+          <strong>Supabase Cloud</strong><br />
+          &nbsp;&nbsp;• Postgres (profiles, ledger, events, achievements)<br />
+          &nbsp;&nbsp;• Auth (email/password, session cookies via SSR)<br />
+          &nbsp;&nbsp;• Row Level Security (RLS) on every table<br />
+          &nbsp;&nbsp;• Realtime publication on profiles + user_events
+        </div>
+
+        <h3>Vercel Hosting</h3>
+        <table>
+          <thead>
+            <tr>
+              <th>Aspect</th>
+              <th>Detail</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>Production URL</td>
+              <td><code>https://migmart.vercel.app</code></td>
+            </tr>
+            <tr>
+              <td>Build command</td>
+              <td><code>npm run build</code> (standard Next.js)</td>
+            </tr>
+            <tr>
+              <td>Runtime</td>
+              <td>Node.js serverless functions for SSR, route handlers, and server actions</td>
+            </tr>
+            <tr>
+              <td>Static assets</td>
+              <td>Served from <code>public/</code> (images, this documentation HTML)</td>
+            </tr>
+            <tr>
+              <td>Images</td>
+              <td>Product photos from <code>images.unsplash.com</code> (configured in <code>next.config.ts</code>)</td>
+            </tr>
+            <tr>
+              <td>Env variables</td>
+              <td>Set in Vercel Dashboard → Project → Settings → Environment Variables (never committed to git)</td>
+            </tr>
+          </tbody>
+        </table>
+
+        <h3>Environment Variables</h3>
+        <table>
+          <thead>
+            <tr>
+              <th>Variable</th>
+              <th>Where used</th>
+              <th>Notes</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><code>NEXT_PUBLIC_SUPABASE_URL</code></td>
+              <td>Browser + server Supabase clients</td>
+              <td>Public — safe to expose (project URL only)</td>
+            </tr>
+            <tr>
+              <td><code>NEXT_PUBLIC_SUPABASE_ANON_KEY</code></td>
+              <td>Browser + server Supabase clients</td>
+              <td>Public anon key; RLS enforces per-user access</td>
+            </tr>
+            <tr>
+              <td><code>ADMIN_PASSWORD</code></td>
+              <td><code>app/admin/login/actions.ts</code></td>
+              <td>Server-only — never sent to the client</td>
+            </tr>
+          </tbody>
+        </table>
+
+        <h3>Supabase Setup</h3>
+        <p>
+          Database schema is defined in <code>supabase/schema.sql</code> and
+          applied manually via the Supabase SQL Editor. On signup, a Postgres
+          trigger (<code>handle_new_user</code>) auto-creates a profile row.
+          Auth redirect URLs must include both localhost and the Vercel
+          production callback URL.
+        </p>
+
+        <h3>Security Layers</h3>
+        <ul
+          style="
+            padding-left: 20px;
+            margin: 12px 0;
+            font-size: 14px;
+            color: #374151;
+          "
+        >
+          <li style="margin-bottom: 8px">
+            <strong>Supabase RLS</strong> — users can only insert/update their
+            own rows; profiles are readable by all authenticated users (for
+            leaderboard)
+          </li>
+          <li style="margin-bottom: 8px">
+            <strong>Cookie sessions</strong> — <code>@supabase/ssr</code> stores
+            auth tokens in httpOnly cookies, not localStorage
+          </li>
+          <li style="margin-bottom: 8px">
+            <strong>Admin double gate</strong> — <code>ADMIN_PASSWORD</code>
+            cookie + <code>is_admin</code> flag on profile
+          </li>
+          <li style="margin-bottom: 8px">
+            <strong>unlock_achievement RPC</strong> — security definer function
+            verifies <code>auth.uid()</code> matches the target user
+          </li>
+        </ul>
+
+        <h3>Realtime (Admin Dashboard)</h3>
+        <p>
+          <code>profiles</code> and <code>user_events</code> are added to the
+          Supabase Realtime publication. The admin dashboard subscribes to
+          <code>postgres_changes</code> and refreshes leaderboard and activity
+          feed without polling — useful for live demos.
+        </p>
+      </section>
+
+      <!-- 16. Code Walkthrough -->
+      <section id="code">
+        <h2 class="section-heading"><span>16</span>Key Code Walkthrough</h2>
+        <p>
+          The codebase follows a clear pattern: <strong>server pages fetch
+          data</strong>, <strong>client components handle interactivity</strong>,
+          and <strong>lib/</strong> holds business rules. Below are the most
+          important files to understand when explaining the project.
+        </p>
+
+        <h3>1. Home page — auth gate + data loading</h3>
+        <p>
+          <code>app/page.tsx</code> is a Server Component. It checks the
+          Supabase session, upserts a profile if missing, redirects unauthenticated
+          users to <code>/auth</code> and new users to <code>/onboarding</code>,
+          then loads leaderboard and achievements before rendering
+          <code>Storefront</code>.
+        </p>
+
+        <h3>2. Supabase clients — two contexts</h3>
+        <p>
+          <code>lib/supabase/server.ts</code> creates a cookie-aware server
+          client (used in pages, route handlers, server actions).
+          <code>lib/supabase/client.ts</code> creates a browser client for
+          client components (storefront mutations, admin realtime). Both read
+          credentials from <code>lib/supabase/env.ts</code>.
+        </p>
+
+        <h3>3. Auth callback — email verification</h3>
+        <p>
+          <code>app/auth/callback/route.ts</code> receives the one-time code from
+          Supabase email links, exchanges it for a session via
+          <code>exchangeCodeForSession</code>, upserts the profile, and redirects
+          to onboarding.
+        </p>
+
+        <h3>4. Storefront — central business logic</h3>
+        <p>
+          <code>components/storefront.tsx</code> is the heart of the app. Key
+          functions:
+        </p>
+        <ul
+          style="
+            padding-left: 20px;
+            margin: 12px 0;
+            font-size: 14px;
+            color: #374151;
+          "
+        >
+          <li style="margin-bottom: 8px">
+            <code>awardPoints()</code> — updates profile, writes point_ledger,
+            recalculates tier, unlocks tier badges
+          </li>
+          <li style="margin-bottom: 8px">
+            <code>handleSpin()</code> — decrements spins, records spin_events,
+            awards points, checks challenges
+          </li>
+          <li style="margin-bottom: 8px">
+            <code>handleCheckout()</code> — awards 1 pt per GHC spent, logs
+            user_events, triggers purchase badges and challenges
+          </li>
+          <li style="margin-bottom: 8px">
+            <code>handleRedeem()</code> — deducts points for catalogue rewards
+          </li>
+        </ul>
+
+        <h3>5. Cart — Zustand (no backend)</h3>
+        <p>
+          <code>lib/store.ts</code> manages cart items in memory via Zustand.
+          Adding items, quantity changes, and subtotal are all client-side. Cart
+          resets on page refresh — intentional for a demo storefront.
+        </p>
+
+        <h3>6. Spin wheel — Chart.js + CSS animation</h3>
+        <p>
+          <code>components/spin-wheel.tsx</code> renders an 8-segment doughnut
+          chart. A custom canvas plugin draws labels on each slice. On spin, a
+          random segment is chosen and CSS <code>transform: rotate()</code>
+          animates for 4 seconds with cubic-bezier easing. The parent
+          <code>Storefront</code> handles the Supabase writes after the animation
+          completes.
+        </p>
+
+        <h3>7. Challenges &amp; referrals — localStorage simulation</h3>
+        <p>
+          <code>lib/challenges.ts</code> and <code>lib/referrals.ts</code> track
+          progress in <code>localStorage</code> keyed by user ID. This avoids
+          extra database tables for a presentation build. Production would move
+          this to Postgres.
+        </p>
+
+        <h3>8. Admin — server gate + live updates</h3>
+        <p>
+          <code>app/admin/page.tsx</code> checks the <code>admin_session</code>
+          cookie and <code>is_admin</code> flag before loading data.
+          <code>components/admin-dashboard.tsx</code> subscribes to Supabase
+          Realtime for live profile and event updates.
+        </p>
+
+        <h3>File map (quick reference)</h3>
+        <table>
+          <thead>
+            <tr>
+              <th>File</th>
+              <th>Role</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><code>app/page.tsx</code></td>
+              <td>Protected home — loads profile, leaderboard, achievements</td>
+            </tr>
+            <tr>
+              <td><code>app/auth/actions.ts</code></td>
+              <td>Server action: sign up, sign in, profile upsert</td>
+            </tr>
+            <tr>
+              <td><code>components/storefront.tsx</code></td>
+              <td>Main UI: shop, spin, checkout, rewards, challenges</td>
+            </tr>
+            <tr>
+              <td><code>lib/products.ts</code></td>
+              <td>Static product catalogue (6 categories, GHS prices)</td>
+            </tr>
+            <tr>
+              <td><code>lib/rewards.ts</code></td>
+              <td>Reward catalogue definitions</td>
+            </tr>
+            <tr>
+              <td><code>lib/badges.ts</code></td>
+              <td>Badge display metadata (icons, descriptions)</td>
+            </tr>
+            <tr>
+              <td><code>supabase/schema.sql</code></td>
+              <td>Full database schema, RLS, triggers, RPC, realtime</td>
+            </tr>
+            <tr>
+              <td><code>app/docs/page.tsx</code></td>
+              <td>Live documentation page at /docs</td>
             </tr>
           </tbody>
         </table>
