@@ -5,7 +5,7 @@ import Image from "next/image";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 import { ShoppingBasket } from "lucide-react";
-import { createSupabaseBrowserClient } from "@/lib/supabase/client";
+import { authenticate } from "@/app/auth/actions";
 
 type Mode = "signin" | "signup";
 
@@ -27,73 +27,29 @@ export function AuthForm() {
 
   const handleSubmit = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-
-    const supabase = createSupabaseBrowserClient();
     setLoading(true);
 
     try {
-      if (!acceptedTerms) {
-        throw new Error("Please accept the terms and privacy policy.");
+      const result = await authenticate({
+        mode,
+        email,
+        password,
+        confirmPassword: mode === "signup" ? confirmPassword : undefined,
+        displayName: mode === "signup" ? displayName : undefined,
+        acceptedTerms,
+      });
+
+      if (!result.ok) {
+        toast.error(result.error);
+        return;
       }
 
-      if (mode === "signup") {
-        if (password !== confirmPassword) {
-          throw new Error("Passwords do not match.");
-        }
-
-        const { data: signUpData, error } = await supabase.auth.signUp({
-          email,
-          password,
-          options: {
-            data: { display_name: displayName },
-            emailRedirectTo: "https://migmart.vercel.app/auth/callback",
-          },
-        });
-
-        if (error) throw error;
-
-        // If email confirmation is required, Supabase returns a user but no session.
-        // identities being empty means the email is already registered.
-        if (signUpData.user && signUpData.user.identities?.length === 0) {
-          throw new Error(
-            "An account with this email already exists. Please sign in instead.",
-          );
-        }
-
-        // No session yet — user must verify their email first.
+      if ("pendingVerification" in result) {
         toast.success("Check your email! We've sent you a confirmation link.");
         return;
-      } else {
-        const { error } = await supabase.auth.signInWithPassword({
-          email,
-          password,
-        });
-        if (error) throw error;
       }
 
-      const {
-        data: { user },
-      } = await supabase.auth.getUser();
-
-      if (!user) throw new Error("Unable to load user session.");
-
-      await supabase.from("profiles").upsert(
-        {
-          user_id: user.id,
-          display_name:
-            (user.user_metadata?.display_name as string | undefined) ||
-            email.split("@")[0],
-        },
-        { onConflict: "user_id" },
-      );
-
-      const { data: profile } = await supabase
-        .from("profiles")
-        .select("onboarding_completed")
-        .eq("user_id", user.id)
-        .maybeSingle();
-
-      router.replace(profile?.onboarding_completed ? "/" : "/onboarding");
+      router.replace(result.redirectTo);
     } catch (error) {
       const message =
         error instanceof Error ? error.message : "Authentication failed.";
